@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   FAST_USAGE,
-  SEMANTIC_ALIASES,
   isEffortAlias,
   parseFastCommand,
   readSettingsObject,
@@ -48,7 +47,7 @@ test("parseFastCommand with two words throws the usage error", () => {
 });
 
 test("isEffortAlias is true for each semantic alias and false for a plain level", () => {
-  for (const alias of SEMANTIC_ALIASES) {
+  for (const alias of ["min", "max"]) {
     assert.equal(isEffortAlias(alias), true);
   }
   assert.equal(isEffortAlias("low"), false);
