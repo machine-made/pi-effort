@@ -1,0 +1,10 @@
+# Format JavaScript and TypeScript sources and tests only.
+*
+!*/
+!*.js
+!*.mjs
+!*.cjs
+!*.ts
+!*.tsx
+.claude/
+node_modules/

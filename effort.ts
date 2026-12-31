@@ -11,18 +11,39 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-import type { Model, ThinkingLevel } from "@earendil-works/pi-ai";
+import type { Api, Model, ThinkingLevel } from "@earendil-works/pi-ai";
 
 /**
  * All levels the extension knows about, including "off" (Pi's internal state).
  * The slash-command surface intentionally exposes only model reasoning options.
  * `/effort max` stays the highest-level alias. It is not the Pi `max` token.
  */
-export const ALL_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-export const ALL_LEVELS_WITHOUT_XHIGH = ["off", "minimal", "low", "medium", "high"] as const;
+export const ALL_LEVELS = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+export const ALL_LEVELS_WITHOUT_XHIGH = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+] as const;
 
 /** Levels shown to users in usage and tab completion. */
-export const USER_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const satisfies readonly ThinkingLevel[];
+export const USER_LEVELS = [
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const satisfies readonly ThinkingLevel[];
 
 /** Semantic aliases that resolve per-model. */
 export const SEMANTIC_ALIASES = ["min", "max"] as const;
@@ -38,10 +59,14 @@ export const DEFAULT_TOKEN = "default";
 export const FAST_MODE_ACTIONS = ["on", "off"] as const;
 
 /** Providers that accept OpenAI `service_tier: "priority"`. */
-export const FAST_PROVIDERS = ["openai", "openai-codex", "azure-openai-responses"] as const;
+export const FAST_PROVIDERS = [
+  "openai",
+  "openai-codex",
+  "azure-openai-responses",
+] as const;
 
 export const FAST_ON_NOTICE =
-  'Fast mode ON: OpenAI priority tier (~2x token price / faster Codex quota). Persists until /fast off.';
+  "Fast mode ON: OpenAI priority tier (~2x token price / faster Codex quota). Persists until /fast off.";
 
 export type EffortLevel = (typeof ALL_LEVELS)[number];
 export type EffortAlias = (typeof SEMANTIC_ALIASES)[number];
@@ -64,9 +89,12 @@ export function isEffortAlias(value: string): value is EffortAlias {
 }
 
 /** True when `/fast` may add `service_tier` for this model. */
-export function isFastEligible(model: { id?: string; provider?: string } | null | undefined): boolean {
+export function isFastEligible(
+  model: { id?: string; provider?: string } | null | undefined,
+): boolean {
   if (!model?.id || typeof model.provider !== "string") return false;
-  if (!(FAST_PROVIDERS as readonly string[]).includes(model.provider)) return false;
+  if (!(FAST_PROVIDERS as readonly string[]).includes(model.provider))
+    return false;
   return model.id.startsWith("gpt-5");
 }
 
@@ -79,9 +107,13 @@ export type EffortCommand =
 /** What can be remembered per model: a level, or the provider's own default. */
 export type EffortChoice = EffortLevel | typeof DEFAULT_TOKEN;
 
-export type FastCommand = { kind: "fast-set"; enabled: boolean } | { kind: "fast-toggle" };
+export type FastCommand =
+  { kind: "fast-set"; enabled: boolean } | { kind: "fast-toggle" };
 
-export type EffortModel = Pick<Model<any>, "id" | "reasoning" | "thinkingLevelMap"> & {
+export type EffortModel = Pick<
+  Model<Api>,
+  "id" | "reasoning" | "thinkingLevelMap"
+> & {
   provider?: string;
 };
 
@@ -93,8 +125,7 @@ function levenshteinDistance(a: string, b: string): number {
   if (m === 0) return n;
   if (n === 0) return m;
 
-  const dp: number[] = new Array(n + 1);
-  for (let j = 0; j <= n; j++) dp[j] = j;
+  const dp: number[] = Array.from({ length: n + 1 }, (_, index) => index);
 
   for (let i = 1; i <= m; i++) {
     let prev = dp[0];
@@ -112,7 +143,10 @@ function levenshteinDistance(a: string, b: string): number {
   return dp[n];
 }
 
-function suggestClosest(input: string, candidates: readonly string[]): string | null {
+function suggestClosest(
+  input: string,
+  candidates: readonly string[],
+): string | null {
   let best: string | null = null;
   let bestDist = Infinity;
   for (const candidate of candidates) {
@@ -126,7 +160,12 @@ function suggestClosest(input: string, candidates: readonly string[]): string | 
 }
 
 /** All tokens valid as the first argument to /effort. */
-const EFFORT_TOKEN_CANDIDATES = [...USER_LEVELS, ...SEMANTIC_ALIASES, "off", DEFAULT_TOKEN];
+const EFFORT_TOKEN_CANDIDATES = [
+  ...USER_LEVELS,
+  ...SEMANTIC_ALIASES,
+  "off",
+  DEFAULT_TOKEN,
+];
 
 // ─── Parser ─────────────────────────────────────────────────────────
 
@@ -142,7 +181,8 @@ export function parseEffortCommand(args: string): EffortCommand {
   if (first === "min") return { kind: "set-min" };
   if (first === "off") return { kind: "set-session", level: "off" };
   if (first === DEFAULT_TOKEN) return { kind: "set-default" };
-  if (USER_LEVELS.includes(first as ThinkingLevel)) return { kind: "set-session", level: first as EffortLevel };
+  if (USER_LEVELS.includes(first as ThinkingLevel))
+    return { kind: "set-session", level: first as EffortLevel };
 
   const suggestion = suggestClosest(first, EFFORT_TOKEN_CANDIDATES);
   const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
@@ -170,13 +210,17 @@ export function parseFastCommand(args: string): FastCommand {
 // ─── Model capability resolution ────────────────────────────────────
 
 /** Levels available for the given model, including "off". */
-export function getAvailableThinkingLevels(model: EffortModel | null | undefined): EffortLevel[] {
+export function getAvailableThinkingLevels(
+  model: EffortModel | null | undefined,
+): EffortLevel[] {
   if (!model) return ["off"];
-  return getSupportedThinkingLevels(model as Model<any>).filter(isEffortLevel);
+  return getSupportedThinkingLevels(model as Model<Api>).filter(isEffortLevel);
 }
 
 /** Levels shown to the user for the given model (excludes "off"). */
-export function getUserFacingLevels(model: EffortModel | null | undefined): EffortLevel[] {
+export function getUserFacingLevels(
+  model: EffortModel | null | undefined,
+): EffortLevel[] {
   return getAvailableThinkingLevels(model).filter((l) => l !== "off");
 }
 
@@ -184,7 +228,9 @@ export function getUserFacingLevels(model: EffortModel | null | undefined): Effo
  * Resolve "min" to the lowest reasoning level for the model.
  * Returns undefined for non-reasoning models (thinking unavailable).
  */
-export function resolveMinLevel(model: EffortModel | null | undefined): EffortLevel | undefined {
+export function resolveMinLevel(
+  model: EffortModel | null | undefined,
+): EffortLevel | undefined {
   if (!model?.reasoning) return undefined;
   return getUserFacingLevels(model)[0];
 }
@@ -193,7 +239,9 @@ export function resolveMinLevel(model: EffortModel | null | undefined): EffortLe
  * Resolve "max" to the highest available level for the model.
  * Returns undefined for non-reasoning models (thinking unavailable).
  */
-export function resolveMaxLevel(model: EffortModel | null | undefined): EffortLevel | undefined {
+export function resolveMaxLevel(
+  model: EffortModel | null | undefined,
+): EffortLevel | undefined {
   if (!model?.reasoning) return undefined;
   const levels = getUserFacingLevels(model);
   return levels[levels.length - 1];
@@ -202,19 +250,20 @@ export function resolveMaxLevel(model: EffortModel | null | undefined): EffortLe
 /** Resolve a parsed `/effort` command to a level for the model. Undefined: thinking unavailable. */
 export function resolveEffortCommand(
   command: EffortCommand,
-  model: EffortModel | null | undefined
+  model: EffortModel | null | undefined,
 ): EffortLevel | undefined {
   if (command.kind === "set-min") return resolveMinLevel(model);
   if (command.kind === "set-max") return resolveMaxLevel(model);
   // The provider default is a thinking choice, so it needs a reasoning model, like min and max.
-  if (command.kind === "set-default") return model?.reasoning ? "off" : undefined;
+  if (command.kind === "set-default")
+    return model?.reasoning ? "off" : undefined;
   return command.level;
 }
 
 /** Resolve a user-facing level or semantic alias against the active model. */
 export function resolveEffortLevel(
   value: EffortLevel | EffortAlias,
-  model: EffortModel | null | undefined
+  model: EffortModel | null | undefined,
 ): EffortLevel | undefined {
   if (value === "min") return resolveMinLevel(model);
   if (value === "max") return resolveMaxLevel(model);
@@ -222,7 +271,10 @@ export function resolveEffortLevel(
 }
 
 /** Cycle to the next effort level for the given model. Wraps around. */
-export function cycleLevel(current: string, model: EffortModel | null | undefined): EffortLevel | undefined {
+export function cycleLevel(
+  current: string,
+  model: EffortModel | null | undefined,
+): EffortLevel | undefined {
   const levels = getUserFacingLevels(model);
   if (levels.length === 0) return undefined;
   const idx = levels.indexOf(current as EffortLevel);
@@ -232,11 +284,13 @@ export function cycleLevel(current: string, model: EffortModel | null | undefine
 
 // ─── Settings persistence ───────────────────────────────────────────
 
-export function readSettingsObject(settingsPath: string): Record<string, unknown> {
+export function readSettingsObject(
+  settingsPath: string,
+): Record<string, unknown> {
   try {
     const raw = readFileSync(settingsPath, "utf-8").trim();
     if (raw.length === 0) return {};
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       return parsed as Record<string, unknown>;
     }
@@ -249,7 +303,10 @@ export function readSettingsObject(settingsPath: string): Record<string, unknown
   }
 }
 
-function writeSettingsObject(settingsPath: string, settings: Record<string, unknown>): void {
+function writeSettingsObject(
+  settingsPath: string,
+  settings: Record<string, unknown>,
+): void {
   const content = `${JSON.stringify(settings, null, 2)}\n`;
   let targetPath = settingsPath;
   let mode: number | undefined;
@@ -267,7 +324,10 @@ function writeSettingsObject(settingsPath: string, settings: Record<string, unkn
 
   const dir = dirname(targetPath);
   mkdirSync(dir, { recursive: true });
-  const tmpPath = join(dir, `.settings.json.tmp.${process.pid}.${randomUUID()}`);
+  const tmpPath = join(
+    dir,
+    `.settings.json.tmp.${process.pid}.${randomUUID()}`,
+  );
 
   try {
     writeFileSync(tmpPath, content, "utf-8");
@@ -285,9 +345,13 @@ function writeSettingsObject(settingsPath: string, settings: Record<string, unkn
   }
 }
 
-function readPiEffortSettings(settings: Record<string, unknown>): Record<string, unknown> {
+function readPiEffortSettings(
+  settings: Record<string, unknown>,
+): Record<string, unknown> {
   const value = settings["pi-effort"];
-  return value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : {};
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? { ...(value as Record<string, unknown>) }
+    : {};
 }
 
 export type DisplaySettings = {
@@ -316,7 +380,11 @@ function parseModelEffort(value: unknown): Record<string, EffortChoice> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const result: Record<string, EffortChoice> = {};
   for (const [key, choice] of Object.entries(value)) {
-    if (typeof choice === "string" && (isEffortLevel(choice) || choice === DEFAULT_TOKEN)) result[key] = choice;
+    if (
+      typeof choice === "string" &&
+      (isEffortLevel(choice) || choice === DEFAULT_TOKEN)
+    )
+      result[key] = choice;
   }
   return result;
 }
@@ -327,7 +395,8 @@ export function getPiEffortSettings(settingsPath: string): PiEffortSettings {
     const piEffort = readPiEffortSettings(readSettingsObject(settingsPath));
     return {
       fastMode: piEffort.fastMode === true,
-      showModelEffortInWorkingMessage: piEffort.showModelEffortInWorkingMessage !== false,
+      showModelEffortInWorkingMessage:
+        piEffort.showModelEffortInWorkingMessage !== false,
       showModelEffortInFooter: piEffort.showModelEffortInFooter !== false,
       modelEffort: parseModelEffort(piEffort.modelEffort),
     };
@@ -341,12 +410,16 @@ export function getFastMode(settingsPath: string): boolean {
 }
 
 export function getDisplaySettings(settingsPath: string): DisplaySettings {
-  const { showModelEffortInWorkingMessage, showModelEffortInFooter } = getPiEffortSettings(settingsPath);
+  const { showModelEffortInWorkingMessage, showModelEffortInFooter } =
+    getPiEffortSettings(settingsPath);
   return { showModelEffortInWorkingMessage, showModelEffortInFooter };
 }
 
 /** Read settings.json, let `update` change the `pi-effort` block, write it back if `update` returns true. */
-function updatePiEffortSettings(settingsPath: string, update: (piEffort: Record<string, unknown>) => boolean): void {
+function updatePiEffortSettings(
+  settingsPath: string,
+  update: (piEffort: Record<string, unknown>) => boolean,
+): void {
   const settings = readSettingsObject(settingsPath);
   const piEffort = readPiEffortSettings(settings);
   if (!update(piEffort)) return;
@@ -362,17 +435,25 @@ export function writeFastMode(settingsPath: string, enabled: boolean): void {
 }
 
 /** Stable per-model key, `provider/id`. Undefined when no model is active. */
-export function modelKey(model: { id?: string; provider?: string } | null | undefined): string | undefined {
+export function modelKey(
+  model: { id?: string; provider?: string } | null | undefined,
+): string | undefined {
   if (!model?.id) return undefined;
   return `${model.provider ?? ""}/${model.id}`;
 }
 
 /** Remember `level` for the model. The file is written only when the stored value changes. */
-export function writeModelEffort(settingsPath: string, key: string, level: EffortChoice): void {
+export function writeModelEffort(
+  settingsPath: string,
+  key: string,
+  level: EffortChoice,
+): void {
   updatePiEffortSettings(settingsPath, (piEffort) => {
     const raw = piEffort.modelEffort;
     const modelEffort: Record<string, unknown> =
-      raw && typeof raw === "object" && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : {};
+      raw && typeof raw === "object" && !Array.isArray(raw)
+        ? { ...(raw as Record<string, unknown>) }
+        : {};
     if (modelEffort[key] === level) return false;
     modelEffort[key] = level;
     piEffort.modelEffort = modelEffort;
@@ -383,14 +464,21 @@ export function writeModelEffort(settingsPath: string, key: string, level: Effor
 // ─── Provider default ───────────────────────────────────────────────
 
 /** Top-level request fields through which pi-ai 0.84 sends "thinking off", across its APIs. */
-const THINKING_OFF_FIELDS = ["reasoning", "reasoning_effort", "thinking", "enable_thinking"] as const;
+const THINKING_OFF_FIELDS = [
+  "reasoning",
+  "reasoning_effort",
+  "thinking",
+  "enable_thinking",
+] as const;
 
 /**
  * Remove the fields that tell the provider to skip thinking, so it applies the model's own default.
  * Call it only while Pi runs at `off`: then these fields carry nothing but the "off" request.
  * Returns undefined when the payload has none of them.
  */
-export function stripThinkingOff(payload: Record<string, unknown>): Record<string, unknown> | undefined {
+export function stripThinkingOff(
+  payload: Record<string, unknown>,
+): Record<string, unknown> | undefined {
   const body: Record<string, unknown> = { ...payload };
   let changed = false;
   for (const field of THINKING_OFF_FIELDS) {
@@ -401,14 +489,27 @@ export function stripThinkingOff(payload: Record<string, unknown>): Record<strin
   }
   // Chat-template hosts (vLLM, SGLang, Qwen): `chat_template_kwargs.enable_thinking: false`.
   const kwargs = body.chat_template_kwargs;
-  if (kwargs && typeof kwargs === "object" && !Array.isArray(kwargs) && "enable_thinking" in kwargs) {
-    const { enable_thinking: _off, ...rest } = kwargs as Record<string, unknown>;
+  if (
+    kwargs &&
+    typeof kwargs === "object" &&
+    !Array.isArray(kwargs) &&
+    "enable_thinking" in kwargs
+  ) {
+    const { enable_thinking: _off, ...rest } = kwargs as Record<
+      string,
+      unknown
+    >;
     body.chat_template_kwargs = rest;
     changed = true;
   }
   // Google Gemini and Vertex: `config.thinkingConfig` with a zero budget or minimal level.
   const config = body.config;
-  if (config && typeof config === "object" && !Array.isArray(config) && "thinkingConfig" in config) {
+  if (
+    config &&
+    typeof config === "object" &&
+    !Array.isArray(config) &&
+    "thinkingConfig" in config
+  ) {
     const { thinkingConfig: _off, ...rest } = config as Record<string, unknown>;
     body.config = rest;
     changed = true;
@@ -418,5 +519,6 @@ export function stripThinkingOff(payload: Record<string, unknown>): Record<strin
 
 // ─── Help text ──────────────────────────────────────────────────────
 
-export const USAGE = "Usage: /effort [min|minimal|low|medium|high|xhigh|max|off|default]";
+export const USAGE =
+  "Usage: /effort [min|minimal|low|medium|high|xhigh|max|off|default]";
 export const FAST_USAGE = "Usage: /fast [on|off]";

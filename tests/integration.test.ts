@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Model, ThinkingLevel } from "@earendil-works/pi-ai";
@@ -9,6 +15,9 @@ import {
   createEventBus,
   SessionManager,
   SettingsManager,
+  type Extension,
+  type ExtensionCommandContext,
+  type ExtensionContext,
   type ExtensionUIContext,
   type LoadExtensionsResult,
   type ResourceLoader,
@@ -22,7 +31,24 @@ import effortExtension from "../index.ts";
 
 type PiThinkingLevel = ThinkingLevel | "off";
 
-const reasoningModel: Model<any> = {
+function asRecord(value: unknown): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("expected a JSON object");
+  }
+  return value as Record<string, unknown>;
+}
+
+function readJsonObject(path: string): Record<string, unknown> {
+  return asRecord(JSON.parse(readFileSync(path, "utf-8")));
+}
+
+function piEffortBlock(
+  settings: Record<string, unknown>,
+): Record<string, unknown> {
+  return asRecord(settings["pi-effort"]);
+}
+
+const reasoningModel: Model<"openai-completions"> = {
   id: "minimax/minimax-m2.7",
   name: "MiniMax M2.7",
   api: "openai-completions",
@@ -35,7 +61,7 @@ const reasoningModel: Model<any> = {
   maxTokens: 4096,
 };
 
-const xhighModel: Model<any> = {
+const xhighModel: Model<"openai-completions"> = {
   id: "gpt-5.4",
   name: "GPT-5.4",
   api: "openai-completions",
@@ -49,7 +75,7 @@ const xhighModel: Model<any> = {
   maxTokens: 4096,
 };
 
-const maxModel: Model<any> = {
+const maxModel: Model<"openai-completions"> = {
   id: "deepseek-v4-flash",
   name: "DeepSeek V4 Flash",
   api: "openai-completions",
@@ -63,21 +89,27 @@ const maxModel: Model<any> = {
   maxTokens: 4096,
 };
 
-const maxOnlyModel: Model<any> = {
+const maxOnlyModel: Model<"openai-completions"> = {
   id: "kimi-k3",
   name: "Kimi K3",
   api: "openai-completions",
   provider: "openrouter",
   baseUrl: "https://openrouter.ai/api/v1",
   reasoning: true,
-  thinkingLevelMap: { minimal: null, low: null, medium: null, high: null, max: "max" },
+  thinkingLevelMap: {
+    minimal: null,
+    low: null,
+    medium: null,
+    high: null,
+    max: "max",
+  },
   input: ["text"],
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   contextWindow: 196608,
   maxTokens: 4096,
 };
 
-const plainModel: Model<any> = {
+const plainModel: Model<"openai-completions"> = {
   id: "plain-model",
   name: "Plain Model",
   api: "openai-completions",
@@ -90,7 +122,9 @@ const plainModel: Model<any> = {
   maxTokens: 4096,
 };
 
-function createResourceLoader(extensionsResult: LoadExtensionsResult): ResourceLoader {
+function createResourceLoader(
+  extensionsResult: LoadExtensionsResult,
+): ResourceLoader {
   return {
     getExtensions: () => extensionsResult,
     getSkills: () => ({ skills: [], diagnostics: [] }),
@@ -106,8 +140,14 @@ function createResourceLoader(extensionsResult: LoadExtensionsResult): ResourceL
   };
 }
 
-function writePiEffortSettings(agentDir: string, piEffortSettings: Record<string, unknown>): void {
-  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ "pi-effort": piEffortSettings }));
+function writePiEffortSettings(
+  agentDir: string,
+  piEffortSettings: Record<string, unknown>,
+): void {
+  writeFileSync(
+    join(agentDir, "settings.json"),
+    JSON.stringify({ "pi-effort": piEffortSettings }),
+  );
 }
 
 function makeSessionConfig(piEffortSettings?: Record<string, unknown>) {
@@ -122,7 +162,7 @@ function makeSessionConfig(piEffortSettings?: Record<string, unknown>) {
     JSON.stringify({
       openrouter: { type: "api_key", key: "test-key" },
       openai: { type: "api_key", key: "test-key" },
-    })
+    }),
   );
   if (piEffortSettings) {
     writePiEffortSettings(agentDir, piEffortSettings);
@@ -133,7 +173,13 @@ function makeSessionConfig(piEffortSettings?: Record<string, unknown>) {
 
   const runtime = createExtensionRuntime();
   const eventBus = createEventBus();
-  const extensionPromise = loadExtensionFromFactory(effortExtension, cwd, eventBus, runtime, "<pi-effort-test>");
+  const extensionPromise = loadExtensionFromFactory(
+    effortExtension,
+    cwd,
+    eventBus,
+    runtime,
+    "<pi-effort-test>",
+  );
 
   return {
     tempRoot,
@@ -174,22 +220,29 @@ function createRecordingUI(): RecordingUI {
 interface TestSessionOptions {
   piEffortSettings?: Record<string, unknown>;
   uiContext?: ExtensionUIContext;
-  scopedModels?: { model: Model<any>; thinkingLevel?: PiThinkingLevel }[];
+  scopedModels?: {
+    model: Model<"openai-completions">;
+    thinkingLevel?: PiThinkingLevel;
+  }[];
 }
 
 async function createTestSession(
-  model: Model<any>,
+  model: Model<"openai-completions">,
   thinkingLevel: PiThinkingLevel,
   defaultThinkingLevel?: PiThinkingLevel,
   flags: Record<string, boolean | string> = {},
-  options: TestSessionOptions = {}
+  options: TestSessionOptions = {},
 ) {
   const config = makeSessionConfig(options.piEffortSettings);
   const extension = await config.extensionPromise;
   for (const [name, value] of Object.entries(flags)) {
     config.runtime.flagValues.set(name, value);
   }
-  const extensionsResult: LoadExtensionsResult = { extensions: [extension], errors: [], runtime: config.runtime };
+  const extensionsResult: LoadExtensionsResult = {
+    extensions: [extension],
+    errors: [],
+    runtime: config.runtime,
+  };
   const resourceLoader = createResourceLoader(extensionsResult);
 
   const settingsManager = SettingsManager.create(config.cwd, config.agentDir);
@@ -211,7 +264,12 @@ async function createTestSession(
   });
   await session.bindExtensions({ uiContext: options.uiContext });
 
-  return { session, extension, agentDir: config.agentDir, previousAgentDir: config.previousAgentDir };
+  return {
+    session,
+    extension,
+    agentDir: config.agentDir,
+    previousAgentDir: config.previousAgentDir,
+  };
 }
 
 function cleanupSession(previousAgentDir: string | undefined) {
@@ -224,51 +282,67 @@ function cleanupSession(previousAgentDir: string | undefined) {
 
 // ─── Basic command tests ────────────────────────────────────────────
 
-test("runtime command changes session thinking level", async () => {
-  const { session, previousAgentDir } = await createTestSession(reasoningModel, "medium", "medium");
+void test("runtime command changes session thinking level", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "medium",
+    "medium",
+  );
 
   try {
     await session.prompt("/effort high");
-    assert.equal(session.thinkingLevel, "high" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "high");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime /fast command toggles fast mode setting", async () => {
-  const { session, agentDir, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium");
+void test("runtime /fast command toggles fast mode setting", async () => {
+  const { session, agentDir, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+  );
 
   try {
     await session.prompt("/fast on");
-    let persisted = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf-8"));
-    assert.equal(persisted["pi-effort"].fastMode, true);
+    let persisted = readJsonObject(join(agentDir, "settings.json"));
+    assert.equal(piEffortBlock(persisted).fastMode, true);
 
     await session.prompt("/fast off");
-    persisted = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf-8"));
-    assert.equal(persisted["pi-effort"].fastMode, false);
+    persisted = readJsonObject(join(agentDir, "settings.json"));
+    assert.equal(piEffortBlock(persisted).fastMode, false);
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime bare /fast toggles fast mode setting", async () => {
-  const { session, agentDir, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium");
+void test("runtime bare /fast toggles fast mode setting", async () => {
+  const { session, agentDir, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+  );
 
   try {
     await session.prompt("/fast");
-    let persisted = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf-8"));
-    assert.equal(persisted["pi-effort"].fastMode, true);
+    let persisted = readJsonObject(join(agentDir, "settings.json"));
+    assert.equal(piEffortBlock(persisted).fastMode, true);
 
     await session.prompt("/fast");
-    persisted = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf-8"));
-    assert.equal(persisted["pi-effort"].fastMode, false);
+    persisted = readJsonObject(join(agentDir, "settings.json"));
+    assert.equal(piEffortBlock(persisted).fastMode, false);
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime /fast injects OpenAI priority service tier for GPT-5 requests", async () => {
-  const { session, extension, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium");
+void test("runtime /fast injects OpenAI priority service tier for GPT-5 requests", async () => {
+  const { session, extension, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+  );
 
   try {
     await session.prompt("/fast on");
@@ -276,7 +350,10 @@ test("runtime /fast injects OpenAI priority service tier for GPT-5 requests", as
     assert.ok(handlers?.[0]);
 
     const payload = { model: "gpt-5.5", input: [], stream: true };
-    const result = await handlers[0]({ type: "before_provider_request", payload }, { model: xhighModel });
+    const result = await handlers[0](
+      { type: "before_provider_request", payload },
+      { model: xhighModel },
+    );
 
     assert.deepEqual(result, { ...payload, service_tier: "priority" });
   } finally {
@@ -284,8 +361,12 @@ test("runtime /fast injects OpenAI priority service tier for GPT-5 requests", as
   }
 });
 
-test("runtime /fast does not inject service_tier for a non-OpenAI gpt-5 id", async () => {
-  const { session, extension, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium");
+void test("runtime /fast does not inject service_tier for a non-OpenAI gpt-5 id", async () => {
+  const { session, extension, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+  );
 
   try {
     await session.prompt("/fast on");
@@ -304,8 +385,12 @@ test("runtime /fast does not inject service_tier for a non-OpenAI gpt-5 id", asy
   }
 });
 
-test("runtime /fast preserves explicit service tier overrides", async () => {
-  const { session, extension, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium");
+void test("runtime /fast preserves explicit service tier overrides", async () => {
+  const { session, extension, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+  );
 
   try {
     await session.prompt("/fast on");
@@ -313,7 +398,10 @@ test("runtime /fast preserves explicit service tier overrides", async () => {
     assert.ok(handlers?.[0]);
 
     const payload = { model: "gpt-5.5", service_tier: "default" };
-    const result = await handlers[0]({ type: "before_provider_request", payload }, { model: xhighModel });
+    const result = await handlers[0](
+      { type: "before_provider_request", payload },
+      { model: xhighModel },
+    );
 
     assert.equal(result, undefined);
   } finally {
@@ -321,11 +409,15 @@ test("runtime /fast preserves explicit service tier overrides", async () => {
   }
 });
 
-test("new sessions inherit defaultThinkingLevel from Pi settings", async () => {
-  const { session, previousAgentDir } = await createTestSession(reasoningModel, "high", "high");
+void test("new sessions inherit defaultThinkingLevel from Pi settings", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "high",
+    "high",
+  );
 
   try {
-    assert.equal(session.thinkingLevel, "high" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "high");
   } finally {
     cleanupSession(previousAgentDir);
   }
@@ -333,24 +425,32 @@ test("new sessions inherit defaultThinkingLevel from Pi settings", async () => {
 
 // ─── xhigh pre-validation tests ─────────────────────────────────────
 
-test("runtime rejects xhigh on non-xhigh-capable model", async () => {
-  const { session, previousAgentDir } = await createTestSession(reasoningModel, "medium", "medium");
+void test("runtime rejects xhigh on non-xhigh-capable model", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "medium",
+    "medium",
+  );
 
   try {
     const before = session.thinkingLevel;
     await session.prompt("/effort xhigh");
-    assert.equal(session.thinkingLevel, before as ThinkingLevel);
+    assert.equal(session.thinkingLevel, before);
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime accepts xhigh on xhigh-capable model", async () => {
-  const { session, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium");
+void test("runtime accepts xhigh on xhigh-capable model", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+  );
 
   try {
     await session.prompt("/effort xhigh");
-    assert.equal(session.thinkingLevel, "xhigh" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "xhigh");
   } finally {
     cleanupSession(previousAgentDir);
   }
@@ -358,34 +458,46 @@ test("runtime accepts xhigh on xhigh-capable model", async () => {
 
 // ─── min/max semantic alias tests ───────────────────────────────────
 
-test("runtime /effort max resolves to high on non-xhigh model", async () => {
-  const { session, previousAgentDir } = await createTestSession(reasoningModel, "medium", "medium");
+void test("runtime /effort max resolves to high on non-xhigh model", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "medium",
+    "medium",
+  );
 
   try {
     await session.prompt("/effort max");
-    assert.equal(session.thinkingLevel, "high" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "high");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime /effort max resolves to xhigh on xhigh-capable model", async () => {
-  const { session, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium");
+void test("runtime /effort max resolves to xhigh on xhigh-capable model", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+  );
 
   try {
     await session.prompt("/effort max");
-    assert.equal(session.thinkingLevel, "xhigh" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "xhigh");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime /effort min resolves to minimal on reasoning model", async () => {
-  const { session, previousAgentDir } = await createTestSession(reasoningModel, "high", "high");
+void test("runtime /effort min resolves to minimal on reasoning model", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "high",
+    "high",
+  );
 
   try {
     await session.prompt("/effort min");
-    assert.equal(session.thinkingLevel, "minimal" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "minimal");
   } finally {
     cleanupSession(previousAgentDir);
   }
@@ -393,53 +505,79 @@ test("runtime /effort min resolves to minimal on reasoning model", async () => {
 
 // ─── Extension lifecycle surface tests ──────────────────────────────
 
-test("runtime --effort flag resolves aliases on session start", async () => {
-  const { session, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium", { effort: "max" });
+void test("runtime --effort flag resolves aliases on session start", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+    { effort: "max" },
+  );
 
   try {
-    assert.equal(session.thinkingLevel, "xhigh" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "xhigh");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime model switch clamps xhigh to the new model maximum", async () => {
-  const { session, previousAgentDir } = await createTestSession(xhighModel, "xhigh", "xhigh");
+void test("runtime model switch clamps xhigh to the new model maximum", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "xhigh",
+    "xhigh",
+  );
 
   try {
     await session.setModel(reasoningModel);
-    assert.equal(session.thinkingLevel, "high" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "high");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime model switch clamps reasoning effort to off for non-reasoning models", async () => {
-  const { session, previousAgentDir } = await createTestSession(reasoningModel, "high", "high");
+void test("runtime model switch clamps reasoning effort to off for non-reasoning models", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "high",
+    "high",
+  );
 
   try {
     await session.setModel(plainModel);
-    assert.equal(session.thinkingLevel, "off" as PiThinkingLevel);
+    assert.equal(session.thinkingLevel, "off");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("argument completions expose only effort levels and fast on/off", async () => {
-  const { extension, previousAgentDir } = await createTestSession(reasoningModel, "medium", "medium");
+void test("argument completions expose only effort levels and fast on/off", async () => {
+  const { extension, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "medium",
+    "medium",
+  );
 
   try {
     const command = extension.commands.get("effort");
     assert.ok(command?.getArgumentCompletions);
 
     const topLevel = await command.getArgumentCompletions("");
-    assert.deepEqual(topLevel?.map((item) => item.value), ["min", "minimal", "low", "medium", "high", "max", "off", "default"]);
+    assert.deepEqual(
+      topLevel?.map((item) => item.value),
+      ["min", "minimal", "low", "medium", "high", "max", "off", "default"],
+    );
     assert.deepEqual(
       topLevel?.slice(-2).map((item) => item.label),
-      ["off (no thinking)", "default (model's own effort)"]
+      ["off (no thinking)", "default (model's own effort)"],
     );
-    assert.deepEqual((await command.getArgumentCompletions("d"))?.map((item) => item.value), ["default"]);
-    assert.deepEqual((await command.getArgumentCompletions("o"))?.map((item) => item.value), ["off"]);
+    assert.deepEqual(
+      (await command.getArgumentCompletions("d"))?.map((item) => item.value),
+      ["default"],
+    );
+    assert.deepEqual(
+      (await command.getArgumentCompletions("o"))?.map((item) => item.value),
+      ["off"],
+    );
 
     assert.equal(await command.getArgumentCompletions("default "), null);
     assert.equal(await command.getArgumentCompletions("fast "), null);
@@ -447,7 +585,10 @@ test("argument completions expose only effort levels and fast on/off", async () 
     const fastCommand = extension.commands.get("fast");
     assert.ok(fastCommand?.getArgumentCompletions);
     const fastCommandOptions = await fastCommand.getArgumentCompletions("");
-    assert.deepEqual(fastCommandOptions?.map((item) => item.value), ["on", "off"]);
+    assert.deepEqual(
+      fastCommandOptions?.map((item) => item.value),
+      ["on", "off"],
+    );
   } finally {
     cleanupSession(previousAgentDir);
   }
@@ -455,37 +596,53 @@ test("argument completions expose only effort levels and fast on/off", async () 
 
 // ─── max-capable models (tests ported from PR #7) ───────────────────
 
-test("runtime /effort max resolves to max on max-capable and max-only models", async () => {
+void test("runtime /effort max resolves to max on max-capable and max-only models", async () => {
   for (const model of [maxModel, maxOnlyModel]) {
-    const { session, previousAgentDir } = await createTestSession(model, "medium", "medium");
+    const { session, previousAgentDir } = await createTestSession(
+      model,
+      "medium",
+      "medium",
+    );
     try {
       await session.prompt("/effort max");
-      assert.equal(session.thinkingLevel, "max" as ThinkingLevel, model.id);
+      assert.equal(session.thinkingLevel, "max", model.id);
     } finally {
       cleanupSession(previousAgentDir);
     }
   }
 });
 
-test("runtime --effort max flag resolves to max on a max-capable model", async () => {
-  const { session, previousAgentDir } = await createTestSession(maxModel, "medium", "medium", { effort: "max" });
+void test("runtime --effort max flag resolves to max on a max-capable model", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    maxModel,
+    "medium",
+    "medium",
+    { effort: "max" },
+  );
 
   try {
-    assert.equal(session.thinkingLevel, "max" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "max");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("completions and picker offer min and max for a max-only model", async () => {
-  const { session, extension, previousAgentDir } = await createTestSession(maxOnlyModel, "max", "max");
+void test("completions and picker offer min and max for a max-only model", async () => {
+  const { session, extension, previousAgentDir } = await createTestSession(
+    maxOnlyModel,
+    "max",
+    "max",
+  );
 
   try {
     const command = extension.commands.get("effort");
     assert.ok(command?.getArgumentCompletions && command.handler);
 
     const completions = await command.getArgumentCompletions("");
-    assert.deepEqual(completions?.map((item) => item.value), ["min", "max", "off", "default"]);
+    assert.deepEqual(
+      completions?.map((item) => item.value),
+      ["min", "max", "off", "default"],
+    );
 
     let offered: string[] | undefined;
     const errors: string[] = [];
@@ -494,9 +651,9 @@ test("completions and picker offer min and max for a max-only model", async () =
       isIdle: () => true,
       hasUI: true,
       ui: {
-        select: async (_title: string, options: string[]) => {
+        select: (_title: string, options: string[]) => {
           offered = options;
-          return "min";
+          return Promise.resolve("min");
         },
         notify: (message: string, type: string) => {
           if (type === "error") errors.push(message);
@@ -504,11 +661,16 @@ test("completions and picker offer min and max for a max-only model", async () =
         setStatus: () => {},
         setWorkingMessage: () => {},
       },
-    } as any);
+    } as unknown as ExtensionCommandContext);
 
     assert.deepEqual(errors, []);
-    assert.deepEqual(offered, ["min", "max", "off (no thinking)", "default (model's own effort)"]);
-    assert.equal(session.thinkingLevel, "max" as ThinkingLevel);
+    assert.deepEqual(offered, [
+      "min",
+      "max",
+      "off (no thinking)",
+      "default (model's own effort)",
+    ]);
+    assert.equal(session.thinkingLevel, "max");
   } finally {
     cleanupSession(previousAgentDir);
   }
@@ -516,12 +678,18 @@ test("completions and picker offer min and max for a max-only model", async () =
 
 // ─── Display settings tests ─────────────────────────────────────────
 
-test("runtime shows effort in the footer and working message by default", async () => {
+void test("runtime shows effort in the footer and working message by default", async () => {
   const ui = createRecordingUI();
-  const { session, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium", {}, {
-    piEffortSettings: { fastMode: true },
-    uiContext: ui.uiContext,
-  });
+  const { session, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+    {},
+    {
+      piEffortSettings: { fastMode: true },
+      uiContext: ui.uiContext,
+    },
+  );
 
   try {
     await session.prompt("/effort high");
@@ -533,8 +701,12 @@ test("runtime shows effort in the footer and working message by default", async 
   }
 });
 
-test("bare /effort applies the level picked in the select dialog", async () => {
-  const { session, extension, previousAgentDir } = await createTestSession(reasoningModel, "medium", "medium");
+void test("bare /effort applies the level picked in the select dialog", async () => {
+  const { session, extension, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "medium",
+    "medium",
+  );
 
   try {
     const command = extension.commands.get("effort");
@@ -546,29 +718,44 @@ test("bare /effort applies the level picked in the select dialog", async () => {
       isIdle: () => true,
       hasUI: true,
       ui: {
-        select: async (_title: string, options: string[]) => {
+        select: (_title: string, options: string[]) => {
           offered = options;
-          return "low";
+          return Promise.resolve("low");
         },
         notify: () => {},
         setStatus: () => {},
         setWorkingMessage: () => {},
       },
-    } as any);
+    } as unknown as ExtensionCommandContext);
 
-    assert.deepEqual(offered, ["min", "minimal", "low", "medium", "high", "max", "off (no thinking)", "default (model's own effort)"]);
-    assert.equal(session.thinkingLevel, "low" as ThinkingLevel);
+    assert.deepEqual(offered, [
+      "min",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "max",
+      "off (no thinking)",
+      "default (model's own effort)",
+    ]);
+    assert.equal(session.thinkingLevel, "low");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime showModelEffortInFooter false hides the thinking and fast statuses", async () => {
+void test("runtime showModelEffortInFooter false hides the thinking and fast statuses", async () => {
   const ui = createRecordingUI();
-  const { session, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium", {}, {
-    piEffortSettings: { fastMode: true, showModelEffortInFooter: false },
-    uiContext: ui.uiContext,
-  });
+  const { session, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+    {},
+    {
+      piEffortSettings: { fastMode: true, showModelEffortInFooter: false },
+      uiContext: ui.uiContext,
+    },
+  );
 
   try {
     await session.prompt("/effort high");
@@ -581,8 +768,12 @@ test("runtime showModelEffortInFooter false hides the thinking and fast statuses
   }
 });
 
-test("bare /effort cancelled in the dialog leaves the level unchanged", async () => {
-  const { session, extension, previousAgentDir } = await createTestSession(reasoningModel, "medium", "medium");
+void test("bare /effort cancelled in the dialog leaves the level unchanged", async () => {
+  const { session, extension, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "medium",
+    "medium",
+  );
 
   try {
     const command = extension.commands.get("effort");
@@ -593,25 +784,31 @@ test("bare /effort cancelled in the dialog leaves the level unchanged", async ()
       isIdle: () => true,
       hasUI: true,
       ui: {
-        select: async () => undefined,
+        select: () => Promise.resolve(undefined),
         notify: () => {},
         setStatus: () => {},
         setWorkingMessage: () => {},
       },
-    } as any);
+    } as unknown as ExtensionCommandContext);
 
-    assert.equal(session.thinkingLevel, "medium" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "medium");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime showModelEffortInWorkingMessage false leaves the working message alone", async () => {
+void test("runtime showModelEffortInWorkingMessage false leaves the working message alone", async () => {
   const ui = createRecordingUI();
-  const { session, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium", {}, {
-    piEffortSettings: { showModelEffortInWorkingMessage: false },
-    uiContext: ui.uiContext,
-  });
+  const { session, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+    {},
+    {
+      piEffortSettings: { showModelEffortInWorkingMessage: false },
+      uiContext: ui.uiContext,
+    },
+  );
 
   try {
     await session.prompt("/effort high");
@@ -622,11 +819,17 @@ test("runtime showModelEffortInWorkingMessage false leaves the working message a
   }
 });
 
-test("runtime clears its working message once showModelEffortInWorkingMessage turns false", async () => {
+void test("runtime clears its working message once showModelEffortInWorkingMessage turns false", async () => {
   const ui = createRecordingUI();
-  const { session, agentDir, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium", {}, {
-    uiContext: ui.uiContext,
-  });
+  const { session, agentDir, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+    {},
+    {
+      uiContext: ui.uiContext,
+    },
+  );
 
   try {
     await session.prompt("/effort high");
@@ -644,18 +847,27 @@ test("runtime clears its working message once showModelEffortInWorkingMessage tu
   }
 });
 
-test("runtime picks up showModelEffortInFooter changes mid-session", async () => {
+void test("runtime picks up showModelEffortInFooter changes mid-session", async () => {
   const ui = createRecordingUI();
-  const { session, agentDir, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium", {}, {
-    piEffortSettings: { fastMode: true },
-    uiContext: ui.uiContext,
-  });
+  const { session, agentDir, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+    {},
+    {
+      piEffortSettings: { fastMode: true },
+      uiContext: ui.uiContext,
+    },
+  );
 
   try {
     await session.prompt("/effort high");
     assert.equal(ui.statuses.get("pi-effort-thinking"), "think:high");
 
-    writePiEffortSettings(agentDir, { fastMode: true, showModelEffortInFooter: false });
+    writePiEffortSettings(agentDir, {
+      fastMode: true,
+      showModelEffortInFooter: false,
+    });
     await session.prompt("/effort low");
     assert.equal(ui.statuses.get("pi-effort-thinking"), undefined);
     assert.equal(ui.statuses.get("pi-effort-fast"), undefined);
@@ -664,8 +876,12 @@ test("runtime picks up showModelEffortInFooter changes mid-session", async () =>
   }
 });
 
-test("bare /effort offers xhigh and resolves max for an xhigh-capable model", async () => {
-  const { session, extension, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium");
+void test("bare /effort offers xhigh and resolves max for an xhigh-capable model", async () => {
+  const { session, extension, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+  );
 
   try {
     const command = extension.commands.get("effort");
@@ -677,25 +893,39 @@ test("bare /effort offers xhigh and resolves max for an xhigh-capable model", as
       isIdle: () => true,
       hasUI: true,
       ui: {
-        select: async (_title: string, options: string[]) => {
+        select: (_title: string, options: string[]) => {
           offered = options;
-          return "max";
+          return Promise.resolve("max");
         },
         notify: () => {},
         setStatus: () => {},
         setWorkingMessage: () => {},
       },
-    } as any);
+    } as unknown as ExtensionCommandContext);
 
-    assert.deepEqual(offered, ["min", "minimal", "low", "medium", "high", "xhigh", "max", "off (no thinking)", "default (model's own effort)"]);
-    assert.equal(session.thinkingLevel, "xhigh" as ThinkingLevel);
+    assert.deepEqual(offered, [
+      "min",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "off (no thinking)",
+      "default (model's own effort)",
+    ]);
+    assert.equal(session.thinkingLevel, "xhigh");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("bare /effort without a UI reports usage and leaves the level unchanged", async () => {
-  const { session, extension, previousAgentDir } = await createTestSession(reasoningModel, "medium", "medium");
+void test("bare /effort without a UI reports usage and leaves the level unchanged", async () => {
+  const { session, extension, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "medium",
+    "medium",
+  );
 
   try {
     const command = extension.commands.get("effort");
@@ -708,9 +938,9 @@ test("bare /effort without a UI reports usage and leaves the level unchanged", a
       isIdle: () => true,
       hasUI: false,
       ui: {
-        select: async () => {
+        select: () => {
           selectCalled = true;
-          return "low";
+          return Promise.resolve("low");
         },
         notify: (message: string, type: string) => {
           if (type === "error") errors.push(message);
@@ -718,11 +948,11 @@ test("bare /effort without a UI reports usage and leaves the level unchanged", a
         setStatus: () => {},
         setWorkingMessage: () => {},
       },
-    } as any);
+    } as unknown as ExtensionCommandContext);
 
     assert.equal(selectCalled, false);
     assert.deepEqual(errors, [USAGE]);
-    assert.equal(session.thinkingLevel, "medium" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "medium");
   } finally {
     cleanupSession(previousAgentDir);
   }
@@ -730,30 +960,43 @@ test("bare /effort without a UI reports usage and leaves the level unchanged", a
 
 // ─── /effort off and /effort default (issue #8) ─────────────────────
 
-test("runtime /effort off and /effort default both select Pi's off state", async () => {
+void test("runtime /effort off and /effort default both select Pi's off state", async () => {
   for (const token of ["off", "default"]) {
-    const { session, previousAgentDir } = await createTestSession(reasoningModel, "high", "high");
+    const { session, previousAgentDir } = await createTestSession(
+      reasoningModel,
+      "high",
+      "high",
+    );
     try {
       await session.prompt(`/effort ${token}`);
-      assert.equal(session.thinkingLevel, "off" as PiThinkingLevel, token);
+      assert.equal(session.thinkingLevel, "off", token);
     } finally {
       cleanupSession(previousAgentDir);
     }
   }
 });
 
-test("runtime --effort default selects off at startup", async () => {
-  const { session, previousAgentDir } = await createTestSession(reasoningModel, "high", "high", { effort: "default" });
+void test("runtime --effort default selects off at startup", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "high",
+    "high",
+    { effort: "default" },
+  );
 
   try {
-    assert.equal(session.thinkingLevel, "off" as PiThinkingLevel);
+    assert.equal(session.thinkingLevel, "off");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("bare /effort picker entry off (no thinking) selects off", async () => {
-  const { session, extension, previousAgentDir } = await createTestSession(reasoningModel, "high", "high");
+void test("bare /effort picker entry off (no thinking) selects off", async () => {
+  const { session, extension, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "high",
+    "high",
+  );
 
   try {
     const command = extension.commands.get("effort");
@@ -763,13 +1006,13 @@ test("bare /effort picker entry off (no thinking) selects off", async () => {
       isIdle: () => true,
       hasUI: true,
       ui: {
-        select: async () => "off (no thinking)",
+        select: () => Promise.resolve("off (no thinking)"),
         notify: () => {},
         setStatus: () => {},
         setWorkingMessage: () => {},
       },
-    } as any);
-    assert.equal(session.thinkingLevel, "off" as PiThinkingLevel);
+    } as unknown as ExtensionCommandContext);
+    assert.equal(session.thinkingLevel, "off");
   } finally {
     cleanupSession(previousAgentDir);
   }
@@ -780,127 +1023,197 @@ test("bare /effort picker entry off (no thinking) selects off", async () => {
 function readModelEffort(agentDir: string): Record<string, string> | undefined {
   const settingsPath = join(agentDir, "settings.json");
   if (!existsSync(settingsPath)) return undefined;
-  return JSON.parse(readFileSync(settingsPath, "utf-8"))["pi-effort"]?.modelEffort;
+  const block = readJsonObject(settingsPath)["pi-effort"];
+  if (block === undefined) return undefined;
+  const effort = asRecord(block).modelEffort;
+  if (effort === undefined) return undefined;
+  return asRecord(effort) as Record<string, string>;
 }
 
-test("runtime restores a model's remembered effort after a clamping switch", async () => {
+void test("runtime restores a model's remembered effort after a clamping switch", async () => {
   const ui = createRecordingUI();
-  const { session, agentDir, previousAgentDir } = await createTestSession(xhighModel, "medium", "medium", {}, {
-    uiContext: ui.uiContext,
-  });
+  const { session, agentDir, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "medium",
+    "medium",
+    {},
+    {
+      uiContext: ui.uiContext,
+    },
+  );
 
   try {
     await session.prompt("/effort xhigh");
     await session.setModel(reasoningModel);
-    assert.equal(session.thinkingLevel, "high" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "high");
     // The clamp to high is Pi's, not the user's: nothing is remembered for the new model.
     assert.deepEqual(readModelEffort(agentDir), { "openai/gpt-5.4": "xhigh" });
 
     await session.setModel(xhighModel);
-    assert.equal(session.thinkingLevel, "xhigh" as ThinkingLevel);
-    assert.equal(ui.notices.filter((notice) => notice === "Effort xhigh restored for gpt-5.4").length, 1);
+    assert.equal(session.thinkingLevel, "xhigh");
+    assert.equal(
+      ui.notices.filter(
+        (notice) => notice === "Effort xhigh restored for gpt-5.4",
+      ).length,
+      1,
+    );
     assert.equal(ui.statuses.get("pi-effort-thinking"), "think:xhigh");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime applies a remembered level when switching to that model", async () => {
-  const { session, previousAgentDir } = await createTestSession(xhighModel, "high", "high", {}, {
-    piEffortSettings: { modelEffort: { "openrouter/minimax/minimax-m2.7": "low" } },
-  });
+void test("runtime applies a remembered level when switching to that model", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "high",
+    "high",
+    {},
+    {
+      piEffortSettings: {
+        modelEffort: { "openrouter/minimax/minimax-m2.7": "low" },
+      },
+    },
+  );
 
   try {
     await session.setModel(reasoningModel);
-    assert.equal(session.thinkingLevel, "low" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "low");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime /effort records the level even when it does not change", async () => {
-  const { session, agentDir, previousAgentDir } = await createTestSession(reasoningModel, "high", "high");
+void test("runtime /effort records the level even when it does not change", async () => {
+  const { session, agentDir, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "high",
+    "high",
+  );
 
   try {
     await session.prompt("/effort high");
-    assert.deepEqual(readModelEffort(agentDir), { "openrouter/minimax/minimax-m2.7": "high" });
+    assert.deepEqual(readModelEffort(agentDir), {
+      "openrouter/minimax/minimax-m2.7": "high",
+    });
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime records a change made through Pi's own thinking setter", async () => {
-  const { session, agentDir, previousAgentDir } = await createTestSession(reasoningModel, "high", "high");
+void test("runtime records a change made through Pi's own thinking setter", async () => {
+  const { session, agentDir, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "high",
+    "high",
+  );
 
   try {
     session.setThinkingLevel("low");
     await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(readModelEffort(agentDir), { "openrouter/minimax/minimax-m2.7": "low" });
+    assert.deepEqual(readModelEffort(agentDir), {
+      "openrouter/minimax/minimax-m2.7": "low",
+    });
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime ignores a remembered level the model does not support", async () => {
+void test("runtime ignores a remembered level the model does not support", async () => {
   const ui = createRecordingUI();
-  const { session, previousAgentDir } = await createTestSession(xhighModel, "xhigh", "xhigh", {}, {
-    piEffortSettings: { modelEffort: { "openrouter/minimax/minimax-m2.7": "xhigh" } },
-    uiContext: ui.uiContext,
-  });
+  const { session, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "xhigh",
+    "xhigh",
+    {},
+    {
+      piEffortSettings: {
+        modelEffort: { "openrouter/minimax/minimax-m2.7": "xhigh" },
+      },
+      uiContext: ui.uiContext,
+    },
+  );
 
   try {
     await session.setModel(reasoningModel);
-    assert.equal(session.thinkingLevel, "high" as ThinkingLevel);
-    assert.deepEqual(ui.notices.filter((notice) => notice.includes("restored")), []);
+    assert.equal(session.thinkingLevel, "high");
+    assert.deepEqual(
+      ui.notices.filter((notice) => notice.includes("restored")),
+      [],
+    );
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime model switch still works with a corrupt settings file", async () => {
-  const { session, agentDir, previousAgentDir } = await createTestSession(xhighModel, "xhigh", "xhigh");
+void test("runtime model switch still works with a corrupt settings file", async () => {
+  const { session, agentDir, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "xhigh",
+    "xhigh",
+  );
 
   try {
     writeFileSync(join(agentDir, "settings.json"), "{not json}");
     await session.setModel(reasoningModel);
-    assert.equal(session.thinkingLevel, "high" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "high");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime scoped pin wins over a remembered level when cycling", async () => {
-  const { session, previousAgentDir } = await createTestSession(xhighModel, "xhigh", "xhigh", {}, {
-    piEffortSettings: { modelEffort: { "openrouter/minimax/minimax-m2.7": "low" } },
-    scopedModels: [{ model: xhighModel }, { model: reasoningModel, thinkingLevel: "medium" }],
-  });
+void test("runtime scoped pin wins over a remembered level when cycling", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "xhigh",
+    "xhigh",
+    {},
+    {
+      piEffortSettings: {
+        modelEffort: { "openrouter/minimax/minimax-m2.7": "low" },
+      },
+      scopedModels: [
+        { model: xhighModel },
+        { model: reasoningModel, thinkingLevel: "medium" },
+      ],
+    },
+  );
 
   try {
     await session.cycleModel();
     assert.equal(session.model?.id, reasoningModel.id);
-    assert.equal(session.thinkingLevel, "medium" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "medium");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime cycling without a pin restores the remembered level", async () => {
-  const { session, previousAgentDir } = await createTestSession(xhighModel, "xhigh", "xhigh", {}, {
-    piEffortSettings: { modelEffort: { "openrouter/minimax/minimax-m2.7": "low" } },
-    scopedModels: [{ model: xhighModel }, { model: reasoningModel }],
-  });
+void test("runtime cycling without a pin restores the remembered level", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "xhigh",
+    "xhigh",
+    {},
+    {
+      piEffortSettings: {
+        modelEffort: { "openrouter/minimax/minimax-m2.7": "low" },
+      },
+      scopedModels: [{ model: xhighModel }, { model: reasoningModel }],
+    },
+  );
 
   try {
     await session.cycleModel();
     assert.equal(session.model?.id, reasoningModel.id);
-    assert.equal(session.thinkingLevel, "low" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "low");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime Ctrl+Shift+E records the new level for the model", async () => {
-  const { session, extension, agentDir, previousAgentDir } = await createTestSession(reasoningModel, "medium", "medium");
+void test("runtime Ctrl+Shift+E records the new level for the model", async () => {
+  const { session, extension, agentDir, previousAgentDir } =
+    await createTestSession(reasoningModel, "medium", "medium");
 
   try {
     const shortcut = extension.shortcuts.get("ctrl+shift+e");
@@ -908,36 +1221,61 @@ test("runtime Ctrl+Shift+E records the new level for the model", async () => {
     await shortcut.handler({
       model: reasoningModel,
       isIdle: () => true,
-      ui: { notify: () => {}, setStatus: () => {}, setWorkingMessage: () => {} },
-    } as any);
-    assert.equal(session.thinkingLevel, "high" as ThinkingLevel);
-    assert.deepEqual(readModelEffort(agentDir), { "openrouter/minimax/minimax-m2.7": "high" });
+      ui: {
+        notify: () => {},
+        setStatus: () => {},
+        setWorkingMessage: () => {},
+      },
+    } as unknown as ExtensionContext);
+    assert.equal(session.thinkingLevel, "high");
+    assert.deepEqual(readModelEffort(agentDir), {
+      "openrouter/minimax/minimax-m2.7": "high",
+    });
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime startup keeps Pi's level even when the model has a remembered one", async () => {
-  const { session, previousAgentDir } = await createTestSession(reasoningModel, "high", "high", {}, {
-    piEffortSettings: { modelEffort: { "openrouter/minimax/minimax-m2.7": "low" } },
-  });
+void test("runtime startup keeps Pi's level even when the model has a remembered one", async () => {
+  const { session, previousAgentDir } = await createTestSession(
+    reasoningModel,
+    "high",
+    "high",
+    {},
+    {
+      piEffortSettings: {
+        modelEffort: { "openrouter/minimax/minimax-m2.7": "low" },
+      },
+    },
+  );
 
   try {
-    assert.equal(session.thinkingLevel, "high" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "high");
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("completions and picker leave out off for a model that cannot turn thinking off", async () => {
-  const alwaysThinkingModel: Model<any> = { ...reasoningModel, id: "always-thinking", thinkingLevelMap: { off: null } };
-  const { session, extension, previousAgentDir } = await createTestSession(alwaysThinkingModel, "high", "high");
+void test("completions and picker leave out off for a model that cannot turn thinking off", async () => {
+  const alwaysThinkingModel: Model<"openai-completions"> = {
+    ...reasoningModel,
+    id: "always-thinking",
+    thinkingLevelMap: { off: null },
+  };
+  const { session, extension, previousAgentDir } = await createTestSession(
+    alwaysThinkingModel,
+    "high",
+    "high",
+  );
 
   try {
     const command = extension.commands.get("effort");
     assert.ok(command?.getArgumentCompletions && command.handler);
     const completions = await command.getArgumentCompletions("");
-    assert.deepEqual(completions?.map((item) => item.value), ["min", "minimal", "low", "medium", "high", "max"]);
+    assert.deepEqual(
+      completions?.map((item) => item.value),
+      ["min", "minimal", "low", "medium", "high", "max"],
+    );
 
     let offered: string[] | undefined;
     const errors: string[] = [];
@@ -946,9 +1284,9 @@ test("completions and picker leave out off for a model that cannot turn thinking
       isIdle: () => true,
       hasUI: true,
       ui: {
-        select: async (_title: string, options: string[]) => {
+        select: (_title: string, options: string[]) => {
           offered = options;
-          return undefined;
+          return Promise.resolve(undefined);
         },
         notify: (message: string, type: string) => {
           if (type === "error") errors.push(message);
@@ -956,12 +1294,19 @@ test("completions and picker leave out off for a model that cannot turn thinking
         setStatus: () => {},
         setWorkingMessage: () => {},
       },
-    } as any;
+    } as unknown as ExtensionCommandContext;
     await command.handler("", ctx);
-    assert.deepEqual(offered, ["min", "minimal", "low", "medium", "high", "max"]);
+    assert.deepEqual(offered, [
+      "min",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "max",
+    ]);
 
     await command.handler("default", ctx);
-    assert.equal(session.thinkingLevel, "high" as ThinkingLevel);
+    assert.equal(session.thinkingLevel, "high");
     assert.match(errors[0] ?? "", /does not support off/);
   } finally {
     cleanupSession(previousAgentDir);
@@ -971,49 +1316,80 @@ test("completions and picker leave out off for a model that cannot turn thinking
 // ─── /effort default: the provider's own effort (issue #8) ──────────
 
 async function sendProviderRequest(
-  extension: { handlers: Map<string, ((event: unknown, ctx: unknown) => unknown)[]> },
-  model: Model<any>,
-  payload: Record<string, unknown>
+  extension: Extension,
+  model: Model<"openai-completions">,
+  payload: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   let current = payload;
-  for (const handler of extension.handlers.get("before_provider_request") ?? []) {
-    const result = await handler({ type: "before_provider_request", payload: current }, { model });
-    if (result && typeof result === "object") current = result as Record<string, unknown>;
+  for (const handler of extension.handlers.get("before_provider_request") ??
+    []) {
+    const result = await handler(
+      { type: "before_provider_request", payload: current },
+      { model },
+    );
+    if (result && typeof result === "object")
+      current = result as Record<string, unknown>;
   }
   return current;
 }
 
-const OFF_PAYLOAD = { model: "gpt-5.4", input: [], reasoning: { effort: "none" } };
+const OFF_PAYLOAD = {
+  model: "gpt-5.4",
+  input: [],
+  reasoning: { effort: "none" },
+};
 
-test("runtime /effort default runs Pi at off and strips the off field from requests", async () => {
+void test("runtime /effort default runs Pi at off and strips the off field from requests", async () => {
   const ui = createRecordingUI();
-  const { session, extension, agentDir, previousAgentDir } = await createTestSession(xhighModel, "high", "high", {}, {
-    uiContext: ui.uiContext,
-  });
+  const { session, extension, agentDir, previousAgentDir } =
+    await createTestSession(
+      xhighModel,
+      "high",
+      "high",
+      {},
+      {
+        uiContext: ui.uiContext,
+      },
+    );
 
   try {
     await session.prompt("/effort default");
-    assert.equal(session.thinkingLevel, "off" as PiThinkingLevel);
-    assert.deepEqual(await sendProviderRequest(extension as any, xhighModel, OFF_PAYLOAD), { model: "gpt-5.4", input: [] });
+    assert.equal(session.thinkingLevel, "off");
+    assert.deepEqual(
+      await sendProviderRequest(extension, xhighModel, OFF_PAYLOAD),
+      { model: "gpt-5.4", input: [] },
+    );
     assert.equal(ui.statuses.get("pi-effort-thinking"), "think:default");
-    assert.deepEqual(readModelEffort(agentDir), { "openai/gpt-5.4": "default" });
+    assert.deepEqual(readModelEffort(agentDir), {
+      "openai/gpt-5.4": "default",
+    });
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime /effort off keeps the off field, and a real level ends default mode", async () => {
-  const { session, extension, previousAgentDir } = await createTestSession(xhighModel, "high", "high");
+void test("runtime /effort off keeps the off field, and a real level ends default mode", async () => {
+  const { session, extension, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "high",
+    "high",
+  );
 
   try {
     await session.prompt("/effort off");
-    assert.deepEqual(await sendProviderRequest(extension as any, xhighModel, OFF_PAYLOAD), OFF_PAYLOAD);
+    assert.deepEqual(
+      await sendProviderRequest(extension, xhighModel, OFF_PAYLOAD),
+      OFF_PAYLOAD,
+    );
 
     await session.prompt("/effort default");
     await session.prompt("/effort high");
     session.setThinkingLevel("off");
     await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(await sendProviderRequest(extension as any, xhighModel, OFF_PAYLOAD), OFF_PAYLOAD);
+    assert.deepEqual(
+      await sendProviderRequest(extension, xhighModel, OFF_PAYLOAD),
+      OFF_PAYLOAD,
+    );
 
     // The same through Pi's own thinking selector: a real level ends default mode.
     await session.prompt("/effort default");
@@ -1021,35 +1397,51 @@ test("runtime /effort off keeps the off field, and a real level ends default mod
     await new Promise((resolve) => setImmediate(resolve));
     session.setThinkingLevel("off");
     await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(await sendProviderRequest(extension as any, xhighModel, OFF_PAYLOAD), OFF_PAYLOAD);
+    assert.deepEqual(
+      await sendProviderRequest(extension, xhighModel, OFF_PAYLOAD),
+      OFF_PAYLOAD,
+    );
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime default mode survives a restart through the remembered choice", async () => {
-  const { session, extension, previousAgentDir } = await createTestSession(xhighModel, "off", "off", {}, {
-    piEffortSettings: { modelEffort: { "openai/gpt-5.4": "default" } },
-  });
+void test("runtime default mode survives a restart through the remembered choice", async () => {
+  const { session, extension, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "off",
+    "off",
+    {},
+    {
+      piEffortSettings: { modelEffort: { "openai/gpt-5.4": "default" } },
+    },
+  );
 
   try {
-    assert.equal(session.thinkingLevel, "off" as PiThinkingLevel);
-    assert.deepEqual(await sendProviderRequest(extension as any, xhighModel, OFF_PAYLOAD), { model: "gpt-5.4", input: [] });
+    assert.equal(session.thinkingLevel, "off");
+    assert.deepEqual(
+      await sendProviderRequest(extension, xhighModel, OFF_PAYLOAD),
+      { model: "gpt-5.4", input: [] },
+    );
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime restores default mode on a switch back to the model", async () => {
-  const { session, extension, agentDir, previousAgentDir } = await createTestSession(xhighModel, "high", "high");
+void test("runtime restores default mode on a switch back to the model", async () => {
+  const { session, extension, agentDir, previousAgentDir } =
+    await createTestSession(xhighModel, "high", "high");
 
   try {
     await session.prompt("/effort default");
     await session.setModel(reasoningModel);
     await session.prompt("/effort low");
     await session.setModel(xhighModel);
-    assert.equal(session.thinkingLevel, "off" as PiThinkingLevel);
-    assert.deepEqual(await sendProviderRequest(extension as any, xhighModel, OFF_PAYLOAD), { model: "gpt-5.4", input: [] });
+    assert.equal(session.thinkingLevel, "off");
+    assert.deepEqual(
+      await sendProviderRequest(extension, xhighModel, OFF_PAYLOAD),
+      { model: "gpt-5.4", input: [] },
+    );
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(readModelEffort(agentDir)?.["openai/gpt-5.4"], "default");
   } finally {
@@ -1057,74 +1449,119 @@ test("runtime restores default mode on a switch back to the model", async () => 
   }
 });
 
-test("runtime --effort default starts in default mode", async () => {
-  const { session, extension, previousAgentDir } = await createTestSession(xhighModel, "high", "high", { effort: "default" });
+void test("runtime --effort default starts in default mode", async () => {
+  const { session, extension, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "high",
+    "high",
+    { effort: "default" },
+  );
 
   try {
-    assert.equal(session.thinkingLevel, "off" as PiThinkingLevel);
-    assert.deepEqual(await sendProviderRequest(extension as any, xhighModel, OFF_PAYLOAD), { model: "gpt-5.4", input: [] });
+    assert.equal(session.thinkingLevel, "off");
+    assert.deepEqual(
+      await sendProviderRequest(extension, xhighModel, OFF_PAYLOAD),
+      { model: "gpt-5.4", input: [] },
+    );
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime default mode and fast mode both apply to one request", async () => {
-  const fastModel: Model<any> = { ...xhighModel, provider: "openai" };
-  const { session, extension, previousAgentDir } = await createTestSession(fastModel, "high", "high", {}, {
-    piEffortSettings: { fastMode: true },
-  });
+void test("runtime default mode and fast mode both apply to one request", async () => {
+  const fastModel: Model<"openai-completions"> = {
+    ...xhighModel,
+    provider: "openai",
+  };
+  const { session, extension, previousAgentDir } = await createTestSession(
+    fastModel,
+    "high",
+    "high",
+    {},
+    {
+      piEffortSettings: { fastMode: true },
+    },
+  );
 
   try {
     await session.prompt("/effort default");
-    assert.deepEqual(await sendProviderRequest(extension as any, fastModel, OFF_PAYLOAD), {
-      model: "gpt-5.4",
-      input: [],
-      service_tier: "priority",
-    });
+    assert.deepEqual(
+      await sendProviderRequest(extension, fastModel, OFF_PAYLOAD),
+      {
+        model: "gpt-5.4",
+        input: [],
+        service_tier: "priority",
+      },
+    );
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime /effort default is refused on a non-reasoning model", async () => {
-  const { session, agentDir, previousAgentDir } = await createTestSession(plainModel, "off", "off");
+void test("runtime /effort default is refused on a non-reasoning model", async () => {
+  const { session, agentDir, previousAgentDir } = await createTestSession(
+    plainModel,
+    "off",
+    "off",
+  );
 
   try {
     await session.prompt("/effort default");
-    assert.equal(session.thinkingLevel, "off" as PiThinkingLevel);
+    assert.equal(session.thinkingLevel, "off");
     assert.equal(readModelEffort(agentDir), undefined);
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime cycling to a model pinned at off ends default mode", async () => {
-  const { session, extension, previousAgentDir } = await createTestSession(xhighModel, "high", "high", {}, {
-    scopedModels: [{ model: xhighModel }, { model: reasoningModel, thinkingLevel: "off" }],
-  });
+void test("runtime cycling to a model pinned at off ends default mode", async () => {
+  const { session, extension, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "high",
+    "high",
+    {},
+    {
+      scopedModels: [
+        { model: xhighModel },
+        { model: reasoningModel, thinkingLevel: "off" },
+      ],
+    },
+  );
 
   try {
     await session.prompt("/effort default");
     await session.cycleModel();
     assert.equal(session.model?.id, reasoningModel.id);
-    assert.equal(session.thinkingLevel, "off" as PiThinkingLevel);
-    assert.deepEqual(await sendProviderRequest(extension as any, reasoningModel, OFF_PAYLOAD), OFF_PAYLOAD);
+    assert.equal(session.thinkingLevel, "off");
+    assert.deepEqual(
+      await sendProviderRequest(extension, reasoningModel, OFF_PAYLOAD),
+      OFF_PAYLOAD,
+    );
   } finally {
     cleanupSession(previousAgentDir);
   }
 });
 
-test("runtime default mode does not apply to a non-reasoning model it switches to", async () => {
+void test("runtime default mode does not apply to a non-reasoning model it switches to", async () => {
   const ui = createRecordingUI();
-  const { session, extension, previousAgentDir } = await createTestSession(xhighModel, "high", "high", {}, {
-    uiContext: ui.uiContext,
-  });
+  const { session, extension, previousAgentDir } = await createTestSession(
+    xhighModel,
+    "high",
+    "high",
+    {},
+    {
+      uiContext: ui.uiContext,
+    },
+  );
 
   try {
     await session.prompt("/effort default");
     await session.setModel(plainModel);
     assert.equal(ui.statuses.get("pi-effort-thinking"), "think:off");
-    assert.deepEqual(await sendProviderRequest(extension as any, plainModel, OFF_PAYLOAD), OFF_PAYLOAD);
+    assert.deepEqual(
+      await sendProviderRequest(extension, plainModel, OFF_PAYLOAD),
+      OFF_PAYLOAD,
+    );
   } finally {
     cleanupSession(previousAgentDir);
   }
