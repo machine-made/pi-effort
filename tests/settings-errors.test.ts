@@ -11,7 +11,7 @@ import {
   writeFastMode,
 } from "../effort.ts";
 
-test("readSettingsObject throws when settings.json holds an array or number", () => {
+void test("readSettingsObject throws when settings.json holds an array or number", () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-effort-"));
   const settingsPath = join(dir, "settings.json");
 
@@ -19,12 +19,12 @@ test("readSettingsObject throws when settings.json holds an array or number", ()
     writeFileSync(settingsPath, JSON.stringify(value));
     assert.throws(
       () => readSettingsObject(settingsPath),
-      /settings\.json is not a JSON object/
+      /settings\.json is not a JSON object/,
     );
   }
 });
 
-test("writeFastMode leaves the file unchanged when settings.json is not an object", () => {
+void test("writeFastMode leaves the file unchanged when settings.json is not an object", () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-effort-"));
   const settingsPath = join(dir, "settings.json");
 
@@ -33,20 +33,23 @@ test("writeFastMode leaves the file unchanged when settings.json is not an objec
     const before = readFileSync(settingsPath, "utf-8");
     assert.throws(
       () => writeFastMode(settingsPath, true),
-      /settings\.json is not a JSON object/
+      /settings\.json is not a JSON object/,
     );
     assert.equal(readFileSync(settingsPath, "utf-8"), before);
   }
 });
 
-test("parseFastCommand with two words throws the usage error", () => {
-  assert.throws(() => parseFastCommand("on extra"), (error: Error) => {
-    assert.equal(error.message, FAST_USAGE);
-    return true;
-  });
+void test("parseFastCommand with two words throws the usage error", () => {
+  assert.throws(
+    () => parseFastCommand("on extra"),
+    (error: Error) => {
+      assert.equal(error.message, FAST_USAGE);
+      return true;
+    },
+  );
 });
 
-test("isEffortAlias is true for each semantic alias and false for a plain level", () => {
+void test("isEffortAlias is true for each semantic alias and false for a plain level", () => {
   for (const alias of ["min", "max"]) {
     assert.equal(isEffortAlias(alias), true);
   }

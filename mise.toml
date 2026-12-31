@@ -1,16 +1,18 @@
 # Tool versions for `mise run check`.
 [tools]
 actionlint = "1.7.12"
-bun = "1.3.13"
+bun = "latest"
 node = "24.24.0"
 shellcheck = "0.12.0"
 zizmor = "1.33.1"
 
 [tasks.check]
-description = "Install locked dependencies, type-check, run tests, and lint workflows"
+description = "Install locked dependencies, run native Bun checks, tests, and lint workflows"
 run = [
   "bun install --frozen-lockfile",
-  "bun run check",
+  "bun fmt --no-script --check",
+  "bun lint --no-script --type-aware",
+  "bun check --no-script",
   "bun run test",
   "actionlint",
   "zizmor --offline --min-severity high .github/workflows",

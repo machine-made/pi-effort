@@ -1,5 +1,8 @@
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
   DEFAULT_TOKEN,
@@ -40,7 +43,9 @@ function effortOptions(model: EffortModel | null | undefined): string[] {
   const options = ["min", ...levels.filter((level) => level !== "max"), "max"];
   // Some models cannot turn thinking off (`thinkingLevelMap.off: null`, e.g. gpt-5).
   // `default` also needs `off`: it runs Pi at off and removes the off fields from each request.
-  return getAvailableThinkingLevels(model).includes("off") ? [...options, "off", DEFAULT_TOKEN] : options;
+  return getAvailableThinkingLevels(model).includes("off")
+    ? [...options, "off", DEFAULT_TOKEN]
+    : options;
 }
 
 /** Completion and picker labels for the two tokens whose name alone is unclear. */
@@ -62,13 +67,21 @@ function updateEffortUi(
   current: string,
   fastMode: boolean,
   display: DisplaySettings,
-  updateWorkingMessage = true
+  updateWorkingMessage = true,
 ): void {
   const showFooter = display.showModelEffortInFooter;
-  ctx.ui.setStatus("pi-effort-thinking", showFooter ? `think:${current}` : undefined);
-  ctx.ui.setStatus("pi-effort-fast", showFooter && fastMode && isFastEligible(ctx.model) ? "fast" : undefined);
+  ctx.ui.setStatus(
+    "pi-effort-thinking",
+    showFooter ? `think:${current}` : undefined,
+  );
+  ctx.ui.setStatus(
+    "pi-effort-fast",
+    showFooter && fastMode && isFastEligible(ctx.model) ? "fast" : undefined,
+  );
   if (updateWorkingMessage && display.showModelEffortInWorkingMessage) {
-    ctx.ui.setWorkingMessage(current === "off" ? undefined : `Working (${current} effort)...`);
+    ctx.ui.setWorkingMessage(
+      current === "off" ? undefined : `Working (${current} effort)...`,
+    );
   }
 }
 
@@ -87,12 +100,18 @@ export default function effortExtension(pi: ExtensionAPI): void {
   /** True when requests to `model` should go out without the "no thinking" fields. */
   function usesProviderDefault(model: EffortModel | null | undefined): boolean {
     // A non-reasoning model has no thinking to default to; the mode waits for a reasoning model.
-    return providerDefault && pi.getThinkingLevel() === "off" && model?.reasoning === true;
+    return (
+      providerDefault &&
+      pi.getThinkingLevel() === "off" &&
+      model?.reasoning === true
+    );
   }
 
   /** The user's current choice: Pi's level, or `default` while provider-default mode applies. */
   function currentChoice(): EffortChoice {
-    return usesProviderDefault(currentModel) ? DEFAULT_TOKEN : (pi.getThinkingLevel() as EffortLevel);
+    return usesProviderDefault(currentModel)
+      ? DEFAULT_TOKEN
+      : pi.getThinkingLevel();
   }
 
   function refreshFastMode(): boolean {
@@ -103,7 +122,7 @@ export default function effortExtension(pi: ExtensionAPI): void {
   function syncEffortUi(
     ctx: ExtensionContext,
     current: string = currentChoice(),
-    updateWorkingMessage = true
+    updateWorkingMessage = true,
   ): string {
     const settings = getPiEffortSettings(settingsPath);
     fastMode = settings.fastMode;
@@ -120,7 +139,9 @@ export default function effortExtension(pi: ExtensionAPI): void {
 
   /** The effort the loader should show: during a run it stays tied to the run-start effort. */
   function visibleEffort(ctx: ExtensionContext): string {
-    return ctx.isIdle() ? currentChoice() : activeRunEffort ?? currentChoice();
+    return ctx.isIdle()
+      ? currentChoice()
+      : (activeRunEffort ?? currentChoice());
   }
 
   /** Remember the current level for the active model. A failed write never blocks the effort change. */
@@ -130,17 +151,24 @@ export default function effortExtension(pi: ExtensionAPI): void {
     try {
       writeModelEffort(settingsPath, key, currentChoice());
     } catch (error) {
-      ctx.ui.notify(`Failed to remember effort: ${error instanceof Error ? error.message : String(error)}`, "warning");
+      ctx.ui.notify(
+        `Failed to remember effort: ${error instanceof Error ? error.message : String(error)}`,
+        "warning",
+      );
     }
   }
 
   /** Set `level` (with `useDefault`, the provider-default mode), remember it, refresh the UI, report. */
-  function applySessionLevel(ctx: ExtensionContext, level: EffortLevel, useDefault = false): void {
+  function applySessionLevel(
+    ctx: ExtensionContext,
+    level: EffortLevel,
+    useDefault = false,
+  ): void {
     const available = getAvailableThinkingLevels(ctx.model);
     if (!available.includes(level)) {
       ctx.ui.notify(
         `Model ${modelName(ctx.model)} does not support ${level}. Available: ${formatAvailableLevels(ctx.model)}`,
-        "error"
+        "error",
       );
       return;
     }
@@ -156,12 +184,18 @@ export default function effortExtension(pi: ExtensionAPI): void {
     const appliesNow = ctx.isIdle();
     syncEffortUi(ctx, after, appliesNow);
     const suffix = appliesNow ? "" : " (applies next prompt)";
-    ctx.ui.notify(before === after ? `Effort already ${after}` : `Effort changed: ${before} -> ${after}${suffix}`, "info");
+    ctx.ui.notify(
+      before === after
+        ? `Effort already ${after}`
+        : `Effort changed: ${before} -> ${after}${suffix}`,
+      "info",
+    );
   }
 
   // ─── CLI flag ────────────────────────────────────────────────────
   pi.registerFlag("effort", {
-    description: "Initial thinking effort level (min|minimal|low|medium|high|xhigh|max|off|default)",
+    description:
+      "Initial thinking effort level (min|minimal|low|medium|high|xhigh|max|off|default)",
     type: "string",
   });
 
@@ -179,7 +213,12 @@ export default function effortExtension(pi: ExtensionAPI): void {
     }
 
     const model = typeof body.model === "string" ? body.model : "";
-    if (fastMode && isFastEligible(ctx.model) && isFastModelId(model) && body.service_tier === undefined) {
+    if (
+      fastMode &&
+      isFastEligible(ctx.model) &&
+      isFastModelId(model) &&
+      body.service_tier === undefined
+    ) {
       next = { ...next, service_tier: "priority" };
     }
 
@@ -229,7 +268,10 @@ export default function effortExtension(pi: ExtensionAPI): void {
 
       const resolved = resolveEffortCommand(command, ctx.model);
       if (!resolved) {
-        ctx.ui.notify(`--effort ${flagValue}: thinking not available for ${modelName(ctx.model)}`, "warning");
+        ctx.ui.notify(
+          `--effort ${flagValue}: thinking not available for ${modelName(ctx.model)}`,
+          "warning",
+        );
         return;
       }
 
@@ -237,7 +279,7 @@ export default function effortExtension(pi: ExtensionAPI): void {
       if (!available.includes(resolved)) {
         ctx.ui.notify(
           `--effort ${flagValue}: not supported by ${modelName(ctx.model)}. Available: ${formatAvailableLevels(ctx.model)}`,
-          "warning"
+          "warning",
         );
         return;
       }
@@ -254,11 +296,16 @@ export default function effortExtension(pi: ExtensionAPI): void {
   pi.on("model_select", (event, ctx) => {
     currentModel = event.model;
     const key = modelKey(event.model);
-    const remembered = key ? getPiEffortSettings(settingsPath).modelEffort[key] : undefined;
+    const remembered = key
+      ? getPiEffortSettings(settingsPath).modelEffort[key]
+      : undefined;
     const target = remembered === DEFAULT_TOKEN ? "off" : remembered;
     const pinned =
       event.source === "cycle" &&
-      ctx.scopedModels.some((scoped) => modelKey(scoped.model) === key && scoped.thinkingLevel !== undefined);
+      ctx.scopedModels.some(
+        (scoped) =>
+          modelKey(scoped.model) === key && scoped.thinkingLevel !== undefined,
+      );
     if (
       event.source !== "restore" &&
       remembered !== undefined &&
@@ -269,7 +316,10 @@ export default function effortExtension(pi: ExtensionAPI): void {
     ) {
       providerDefault = remembered === DEFAULT_TOKEN;
       pi.setThinkingLevel(toThinkingLevel(target));
-      ctx.ui.notify(`Effort ${remembered} restored for ${modelName(event.model)}`, "info");
+      ctx.ui.notify(
+        `Effort ${remembered} restored for ${modelName(event.model)}`,
+        "info",
+      );
     } else if (pinned || pi.getThinkingLevel() !== "off") {
       // A pinned level is explicit. Otherwise a carried-over `off` keeps the mode, as Pi carries the level.
       providerDefault = false;
@@ -311,12 +361,18 @@ export default function effortExtension(pi: ExtensionAPI): void {
     try {
       writeFastMode(settingsPath, enabled);
     } catch (error) {
-      ctx.ui.notify(`Failed to update fast mode: ${error instanceof Error ? error.message : String(error)}`, "error");
+      ctx.ui.notify(
+        `Failed to update fast mode: ${error instanceof Error ? error.message : String(error)}`,
+        "error",
+      );
       return;
     }
     fastMode = enabled;
     syncEffortUi(ctx);
-    ctx.ui.notify(fastMode ? FAST_ON_NOTICE : "Fast mode disabled.", fastMode ? "warning" : "info");
+    ctx.ui.notify(
+      fastMode ? FAST_ON_NOTICE : "Fast mode disabled.",
+      fastMode ? "warning" : "info",
+    );
   }
 
   // ─── /effort command ─────────────────────────────────────────────
@@ -347,11 +403,17 @@ export default function effortExtension(pi: ExtensionAPI): void {
       if (input === "" && ctx.hasUI) {
         const options = effortOptions(ctx.model);
         if (options.length === 0) {
-          ctx.ui.notify(`Thinking not available for ${modelName(ctx.model)}`, "error");
+          ctx.ui.notify(
+            `Thinking not available for ${modelName(ctx.model)}`,
+            "error",
+          );
           return;
         }
         const labels = options.map(optionLabel);
-        const picked = await ctx.ui.select(`Effort (current: ${currentChoice()})`, labels);
+        const picked = await ctx.ui.select(
+          `Effort (current: ${currentChoice()})`,
+          labels,
+        );
         if (!picked) return;
         input = options[labels.indexOf(picked)] ?? picked;
       }
@@ -367,7 +429,10 @@ export default function effortExtension(pi: ExtensionAPI): void {
 
       const resolved = resolveEffortCommand(command, ctx.model);
       if (!resolved) {
-        ctx.ui.notify(`Thinking not available for ${modelName(ctx.model)}`, "error");
+        ctx.ui.notify(
+          `Thinking not available for ${modelName(ctx.model)}`,
+          "error",
+        );
         return;
       }
       applySessionLevel(ctx, resolved, command.kind === "set-default");
@@ -380,7 +445,7 @@ export default function effortExtension(pi: ExtensionAPI): void {
       const value = prefix.trimStart();
       const tokens = value.split(/\s+/).filter(Boolean);
       const trailingSpace = /\s$/.test(value);
-      const firstPrefix = trailingSpace ? "" : tokens[0] ?? "";
+      const firstPrefix = trailingSpace ? "" : (tokens[0] ?? "");
       const options = ["on", "off"];
 
       if (tokens.length === 0 || (tokens.length === 1 && !trailingSpace)) {
@@ -391,18 +456,20 @@ export default function effortExtension(pi: ExtensionAPI): void {
 
       return null;
     },
-    handler: async (args, ctx) => {
+    handler: (args, ctx) => {
       let command;
       try {
         command = parseFastCommand(args);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         ctx.ui.notify(message, "error");
-        return;
+        return Promise.resolve();
       }
 
-      const enabled = command.kind === "fast-toggle" ? !refreshFastMode() : command.enabled;
+      const enabled =
+        command.kind === "fast-toggle" ? !refreshFastMode() : command.enabled;
       setFastMode(ctx, enabled);
+      return Promise.resolve();
     },
   });
 }
