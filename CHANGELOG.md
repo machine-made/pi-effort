@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-31
+
+### Changed
+- The root check runs `bun fmt`, `bun lint`, and `bun check`.
+- The package tracks the latest Bun and requires Bun 1.5.0 or later.
+
 ## [0.1.2] - 2026-10-28
 
 ### Changed
